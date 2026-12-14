@@ -1,105 +1,50 @@
-// assets/logger.js（ブラウザだけで完結版：localStorageにログ保存＋ダウンロード）
+// 回答の正誤だけを集計する。DOMの内容やリンク先は収集しない。
 (function () {
   const KEY_EVENTS = "sec_learn_events";
   const KEY_SESSION = "sec_learn_session_id";
-  const KEY_USER = "sec_learn_user_label";
-  const KEY_SCENARIO = "sec_learn_scenario_id";
-  const KEY_PAGE_ENTER = "sec_learn_page_enter_ts";
+  const MAX_EVENTS = 500;
 
-
-function sanitizeLabel(v) {
-  return String(v || "")
-    .trim()
-    .replace(/[^0-9A-Za-z_-]/g, "")  // 許可：英数字/_/-
-    .slice(0, 32) || "";
-}
-
-function getLabelFromQuery() {
-  try {
-    const p = new URLSearchParams(location.search);
-    const raw = p.get("u") || p.get("user") || p.get("id") || "";
-    const u = sanitizeLabel(raw);
-    return u || null;
-  } catch (e) {
-    return null;
+  function answer(event) {
+    if (event?.event_type !== "decision" || event.target !== "quiz_answer") return null;
+    const { q, isCorrect } = event.meta ?? {};
+    if (!Number.isInteger(q) || q < 1 || q > 10 || typeof isCorrect !== "boolean") return null;
+    if (typeof event.ts !== "string" || !Number.isFinite(Date.parse(event.ts))) return null;
+    return {
+      ts: new Date(event.ts).toISOString(),
+      session_id: /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(event.session_id)
+        ? String(event.session_id) : "unknown",
+      event_type: "decision", target: "quiz_answer", meta: { q, isCorrect }
+    };
   }
-}
-
-// URLに ?u=A01 のように付いていたら、学習者ラベルを上書き（共有PC対策）
-function applyUserLabelFromQuery() {
-  const u = getLabelFromQuery();
-  if (u) localStorage.setItem(KEY_USER, u);
-  return u;
-}
-
-  function uuid() {
-    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-      const r = (Math.random() * 16) | 0;
-      const v = c === "x" ? r : (r & 0x3) | 0x8;
-      return v.toString(16);
-    });
-  }
-  function nowIso() { return new Date().toISOString(); }
-
-  // 起動時にURLラベルがあれば反映
-  applyUserLabelFromQuery();
 
   function loadEvents() {
-    try { return JSON.parse(localStorage.getItem(KEY_EVENTS) || "[]"); }
-    catch { return []; }
-  }
-  function saveEvents(events) {
-    localStorage.setItem(KEY_EVENTS, JSON.stringify(events));
-  }
-  function pushEvent(e) {
-    const events = loadEvents();
-    events.push(e);
-    saveEvents(events);
+    try {
+      const rows = JSON.parse(localStorage.getItem(KEY_EVENTS) || "[]");
+      if (!Array.isArray(rows)) return [];
+      return rows.map(answer).filter(Boolean).slice(-MAX_EVENTS);
+    } catch { return []; }
   }
 
   function getOrCreateSession() {
-    let sid = localStorage.getItem(KEY_SESSION);
-    if (!sid) { sid = uuid(); localStorage.setItem(KEY_SESSION, sid); }
-    return sid;
+    let id = localStorage.getItem(KEY_SESSION);
+    if (!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) {
+      id = crypto.randomUUID();
+      localStorage.setItem(KEY_SESSION, id);
+    }
+    return id;
   }
 
-function getOrAskUserLabel() {
-  // まずURLパラメータを優先（?u=A01）
-  const forced = applyUserLabelFromQuery();
-  if (forced) return forced;
-
-  let u = localStorage.getItem(KEY_USER);
-  if (!u) {
-    u = prompt("学習者ラベルを入力（例：A01）※本名は入力しないでね") || "anon";
-    u = sanitizeLabel(u) || "anon";
-    localStorage.setItem(KEY_USER, u);
-  }
-  return u;
-}
-
-  function getScenarioId() {
-    return localStorage.getItem(KEY_SCENARIO) || "unknown";
-  }
-
-  function log(event_type, target = "", meta = {}) {
-    const entry = {
-      ts: nowIso(),
-      session_id: getOrCreateSession(),
-      user_label: getOrAskUserLabel(),
-      scenario_id: getScenarioId(),
-      event_type,
-      page: location.pathname || location.href, // file://対策
-      target,
-      meta,
-    };
-    pushEvent(entry);
-  }
-
-  function flushDwell() {
-    const enter = Number(localStorage.getItem(KEY_PAGE_ENTER) || Date.now());
-    const dwellMs = Date.now() - enter;
-    localStorage.setItem(KEY_PAGE_ENTER, String(Date.now()));
-    log("dwell", "", { dwellMs });
+  function log(event_type, target, meta) {
+    try {
+      const row = answer({ event_type, target, meta, ts: new Date().toISOString() });
+      if (!row) return;
+      row.session_id = getOrCreateSession();
+      const rows = loadEvents().slice(1 - MAX_EVENTS);
+      rows.push(row);
+      localStorage.setItem(KEY_EVENTS, JSON.stringify(rows));
+    } catch {
+      // 記録できなくてもクイズの処理は続行する。
+    }
   }
 
   function download(filename, text) {
@@ -120,10 +65,9 @@ function getOrAskUserLabel() {
 
   function exportCSV() {
     const events = loadEvents();
-    const header = ["ts","session_id","user_label","scenario_id","event_type","page","target","meta_json"];
+    const header = ["ts","session_id","event_type","target","meta_json"];
     const rows = events.map(e => ([
-      e.ts, e.session_id, e.user_label, e.scenario_id, e.event_type,
-      e.page, e.target, JSON.stringify(e.meta || {})
+      e.ts, e.session_id, e.event_type, e.target, JSON.stringify(e.meta)
     ]).map(v => `"${String(v).replaceAll('"','""')}"`).join(","));
     const csv = [header.join(","), ...rows].join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
@@ -137,35 +81,10 @@ function getOrAskUserLabel() {
   }
 
   window.SecLogger = {
-    startScenario: function (scenarioId) {
-      localStorage.setItem(KEY_SCENARIO, scenarioId);
-      localStorage.setItem(KEY_PAGE_ENTER, String(Date.now()));
-      log("session_start", "", { scenarioId });
-      log("page_view", "", { title: document.title });
-    },
-    log,
-    endSession: function () { log("session_end", "", {}); },
-    exportJSON,
-    exportCSV,
-    clearLogs: function () { localStorage.removeItem(KEY_EVENTS); }
+    // 既存画面からの呼び出しに対応し、開始・終了操作は記録しない。
+    startScenario() {},
+    endSession() {},
+    log, exportJSON, exportCSV,
+    clearLogs() { localStorage.removeItem(KEY_EVENTS); }
   };
-
-  // 全クリックログ
-  document.addEventListener("click", (ev) => {
-    const el = ev.target.closest("a,button,input,div,span");
-    if (!el) return;
-    const tag = el.tagName.toLowerCase();
-    const text = (el.innerText || el.value || "").trim().slice(0, 60);
-    const href = el.getAttribute && el.getAttribute("href");
-    const id = el.id ? `#${el.id}` : "";
-    const cls = el.className ? "." + String(el.className).trim().split(/\s+/).slice(0, 3).join(".") : "";
-    const target = `${tag}${id}${cls}`;
-    log("click", target, { text, href });
-  });
-
-  // ページ離脱で滞在時間
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") flushDwell();
-  });
-  window.addEventListener("beforeunload", () => { flushDwell(); });
 })();
