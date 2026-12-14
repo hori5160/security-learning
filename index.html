@@ -345,11 +345,9 @@
   const uSaved = (localStorage.getItem("sec_learn_user_label") || "").trim();
   const u = (uParam || uSaved);
 
-  // ① 前回の回答を消す（やり直し用）
-  QuizState.clear();
-
-  // ② ここで毎回「新しい順番」を作る（シャッフル更新）
+  // 前回の誤答を出題順に反映してから、新しい回答欄を用意する。
   QuizFlow.startNewRun(10, { adaptive: true });
+  QuizState.clear();
 
   // ③ シャッフル順の先頭から開始する（ここが超重要）
   const first = (QuizFlow.getOrder()[0] || 1);
