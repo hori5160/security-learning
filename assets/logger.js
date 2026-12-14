@@ -7,31 +7,6 @@
   const KEY_PAGE_ENTER = "sec_learn_page_enter_ts";
 
 
-  // ===== サーバ送信（Google Apps Script Web App など） =====
-  // 使うときは下のURLをあなたのWebアプリURL（.../exec）に置き換える
-  const SERVER_ENDPOINT = "https://script.google.com/a/macros/ous.jp/s/AKfycbwWbsqDQADItNj1tP5o5mqobdxXOdu6quSWGq1I0FJN9wiRJaw0OHtPrFFUQom8uN0trQ/exec"; // 例: "https://script.google.com/macros/s/XXXXXXXX/exec"
-
-  function postToServer(entry) {
-    if (!SERVER_ENDPOINT) return; // 未設定なら何もしない
-    try {
-      const payload = JSON.stringify(entry);
-      // sendBeaconが使えるなら優先（ページ遷移時も送りやすい）
-      if (navigator.sendBeacon) {
-        const blob = new Blob([payload], { type: "text/plain;charset=utf-8" });
-        navigator.sendBeacon(SERVER_ENDPOINT, blob);
-        return;
-      }
-      // fetch fallback（CORS回避のため text/plain + no-cors）
-      fetch(SERVER_ENDPOINT, {
-        method: "POST",
-        mode: "no-cors",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: payload,
-        keepalive: true,
-      }).catch(() => {});
-    } catch (e) {}
-  }
-
 function sanitizeLabel(v) {
   return String(v || "")
     .trim()
@@ -118,7 +93,6 @@ function getOrAskUserLabel() {
       meta,
     };
     pushEvent(entry);
-    postToServer(entry);
   }
 
   function flushDwell() {
